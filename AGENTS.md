@@ -2,7 +2,7 @@
 
 ## 当前阶段与依据
 
-当前只允许项目准备、需求分析、架构设计、规划及评审。未经用户明确确认，不进入业务功能开发。技术方案见 docs/architecture/overview.md，设计提案不等于已批准实现。产品事实以 docs/prd/requirements.md 的 B01–B14、M01–M13、C01–C06 为准；产品 Gate PASS 不等于开发 Gate PASS。
+当前只允许项目准备、需求分析、架构设计、规划及评审。未经用户明确确认，不进入业务功能开发。技术方案见 docs/architecture/overview.md，设计提案不等于已批准实现。产品事实以 docs/prd/requirements.md 的 B01–B14、M01–M13、C01–C06、Q01–Q08 为准；产品 Gate PASS 不等于开发 Gate PASS。
 
 本文件在没有既有磁盘 AGENTS.md 的基础上建立，保留用户提供的四项工作原则：
 

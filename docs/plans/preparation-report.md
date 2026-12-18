@@ -21,7 +21,7 @@
 | [architecture-review.md](../architecture/gate-review.md) | 产品/前端/后端/测试视角及独立Agent实际草案复审 |
 | [environment-plan.md](environment.md) | 工具实测、已确认部署方案、初始化步骤及配置清单 |
 | [testing-strategy.md](../standards/testing.md) | 分层测试、故障注入、真实Provider及性能基准提案 |
-| [acceptance-matrix.md](acceptance-matrix.md) | 137项逐条关联测试层、责任任务与待生成证据 |
+| [acceptance-matrix.md](acceptance-matrix.md) | 153项逐条关联测试层、责任任务与待生成证据 |
 | [development-plan.md](implementation.md) | P/T/D/V任务、文件范围、依赖、串并行及验收 |
 | [development-gate-review.md](development-gate-review.md) | 分层准入、D01–D05人工决策与最终HOLD结论 |
 

@@ -51,6 +51,6 @@ Python后端将使用apps/server/pyproject.toml及独立依赖锁文件；根pac
 ## 源码参考与需求澄清
 
 - [LobeHub源码参考与适用边界](docs/architecture/lobehub-reference.md)
-- [架构视角产品待澄清Q01–Q08](docs/prd/architecture-questions.md)
+- [架构疑点产品确认记录Q01–Q08](docs/prd/architecture-questions.md)
 
 参考分析不改变FastAPI/Vue选型，建议项未经确认不写入产品规则。

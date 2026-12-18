@@ -36,7 +36,7 @@ ID 为 UUID 字符串，时间 ISO 8601 UTC，金额十进制字符串，未知�
 | PATCH /admin/providers/:id | endpoint?,secret?,enabled? | 200安全配置；已有Run使用受理时捕获的endpoint/参数及仅内存凭据执行快照 |
 | GET/POST /admin/models | 无 / providerId,model,limits,pricing | 管理模型，不自动探测产生收费调用 |
 | PATCH /admin/models/:id | enabled?,limits?,defaults?,pricing? | 200；禁用阻止新请求，同参数旧重放仍关联原Run |
-| GET/PUT /admin/limits | 无 / 用户平台限额和预算周期配置 | 200，禁止同会话上限调大；预算变更不清空历史消费 |
+| GET/PUT /admin/limits | 无 / 用户平台限额、预算金额和统一币种配置（固定自然月） | 200，禁止同会话上限调大；预算变更不清空历史消费 |
 | GET /usage/me | from,to | 200个人非正文用量；聚合明细不重复计数 |
 | GET /admin/usage | from,to | 200平台非正文汇总，绝不返回Prompt/回复 |
 | GET /health/live, /health/ready | 无 | 200/503；仅最少健康状态，不泄露配置 |
@@ -45,9 +45,9 @@ ID 为 UUID 字符串，时间 ISO 8601 UTC，金额十进制字符串，未知�
 
 ## Run 命令与幂等
 
-请求头 Idempotency-Key 必填。send body={operation:'send',text,modelId,parameters?}；regenerate/retry body={operation,sourceUserMessageId,modelId,parameters?}，禁止混传text复制输入。参数schema仅允许模型支持的显式字段。实际限额、模型能力、归属及末轮校验在服务端。
+请求头 Idempotency-Key 必填。send body={operation:'send',text,modelId}；regenerate/retry body={operation,sourceUserMessageId,modelId}，禁止混传text复制输入。普通用户提交temperature、max output或parameters等生成参数返回422 VALIDATION_FAILED；仅管理员模型配置接口可修改支持的参数。实际限额、模型能力、归属及末轮校验在服务端。
 
-响应示意：{runId,userMessageId,assistantMessageId,turnId,status,replayed,requestId}。requestId 是本次HTTP，Run的 originatingRequestId 稳定，不能把两者混淆。参数hash覆盖规范化后的operation/conversation/source/text/model/parameters；相同字段顺序不应制造冲突，不擅自trim有意义正文。幂等作用域 (userId,operation,key)，保留至会话物理清理；客户端不复用旧key发新意图。
+响应示意：{runId,userMessageId,assistantMessageId,turnId,status,replayed,requestId}。requestId 是本次HTTP，Run的 originatingRequestId 稳定，不能把两者混淆。参数hash覆盖规范化后的operation/conversation/source/text/model（仅客户端请求字段；不混入当前管理员参数快照）；相同字段顺序不应制造冲突，不擅自trim有意义正文。幂等作用域 (userId,operation,key)，保留至会话物理清理；客户端不复用旧key发新意图。
 
 并发同键同参只能一次受理，后续返回同Run；同键异参409。重放不重复扣减资源，但权限/软删除检查仍先行。新请求受理后在模型调用前崩溃，恢复为interrupted，不补调用。DELETE/取消本身状态幂等；Viewed更新是绝对值设置而非翻页增量。
 
@@ -76,3 +76,14 @@ ID 为 UUID 字符串，时间 ISO 8601 UTC，金额十进制字符串，未知�
 offset 定义为已解码文本的 Unicode code point 数，不以网络字节或JS UTF-16长度混用；UTF-8跨块解码与offset换算必须契约测试。数据库版本与事件序号分别表达持久进度和传输顺序。
 
 本协议需 T02 原型验证后冻结；不能凭文档宣称已解决快照与直播竞态。
+
+## Q01–Q08 契约同步（已确认产品口径）
+
+- Run 快照增加规范化 finishReason / errorCode；正常完整拒答为 completed，截断、过滤错误、空正文为 failed。建议稳定错误码 OUTPUT_LIMIT_REACHED / CONTENT_FILTERED / EMPTY_RESPONSE，最终命名在契约冻结时校验；已受理失败通过 message.failed 和查询状态表达，不改 HTTP 202。
+- POST runs 受理事务同时计次、设置新 Viewed、更新 activity_at，首次用户输入创建自动标题；重放不重复这些副作用。Viewed PATCH 以最后成功保存值为准；其他标签页重新加载时取权威值，无新增实时同步协议。
+- 默认模型不可用时不自动替代；GET conversations 返回已保存选择，GET models 提供可用选项。模型和参数快照属于 Run，不能由后续配置改写。同参幂等重放不重新校验当前模型配置，不因管理员参数改变产生冲突。
+- 系统指令只由部署配置提供，无新增业务编辑接口。受理时固定快照，不通过公开响应暴露内部指令。
+- limits/usage 契约明确平台单币种（默认USD）、配置时区自然月、acceptedPeriod、acceptedCloudGenerationCount、reservedCost 和 usage source；币种不匹配配置拒绝。预算金额仍由管理员设置，不引入任意周期或自动换汇。未知费用与预留占用分开展示，跨月归原期，迟到可靠用量幂等调整。
+- 保留期限按 PRD Q08；用量查询区分仍可查的90天明细与12个月汇总，二者不重复累加，无新增正文归档接口。
+
+关联验收 AT-Q-001–016。以上为设计契约，尚未生成 schema 或运行测试。

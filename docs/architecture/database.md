@@ -33,10 +33,10 @@ erDiagram
 | usage_summaries | run_id,user_id,provider,model,status,input_tokens?,output_tokens?,source,cost?,currency,period_id,duration | run_id PK；source actual/estimated/unknown；NULL 不等于0 |
 | resource_state | singleton id, configuration, budget_period, active/reserved accounting | 一行锁串行化低并发受理和配置更新，平台≤5的默认规模足够；不先拆分锁系统 |
 | quota_reservations | run_id,user_id,period_id,reserved_cost,settled_at | run_id unique；只结算一次；事务内 release/settle |
-| request_admissions | run_id,user_id,accepted_at,cloud,local_day | run_id unique；user+accepted_at 用于滚动窗口；计数口径待 D04 |
+| request_admissions | run_id,user_id,accepted_at,cloud,local_day | run_id unique；user+accepted_at 用于滚动窗口；Q02：首次受理计次，失败不返还；重放不增加 |
 | usage_aggregates | user_id,provider,model,period_id,currency,totals | 唯一聚合键；不存正文/原会话关联；清理时事务转移避免重复聚合 |
 | execution_instances | id,fence,started_at,ended_at | active fence 在单执行实例持锁下更新；写回校验 |
-| audit_records | id,actor_id,target_user_id,action,result,created_at | 不存凭证/正文；独立保留策略 |
+| audit_records | id,actor_id,target_user_id,action,result,created_at | 不存凭证/正文；保留90天 |
 
 Message/Turn/ReplyVersion 的循环引用以同事务分阶段插入和可延迟复合外键完成；只有成功事务可见。Effective 指针仅允许指向同轮 completed Run 的 complete 回复，这一跨表条件由受控服务终态事务检查并通过集成测试验证，不能谎称普通 CHECK 可跨表保证。Viewed 可指向 partial；两者为空均可表达。所有 owner 复合关系避免错关联用户，服务层仍独立鉴权。
 
@@ -49,7 +49,7 @@ PostgreSQL 的部分唯一索引能表达每会话最多一个 pending/running R
 - TX-C 终态：按资源→用户→会话→Run 锁序，以当前 active 状态条件更新；未删时正文与状态一起保存，成功更新 Effective；已删不写新正文，不提升新 Effective。usage、预占结算与终态同事务。终态后可靠usage可用独立幂等事务提升来源质量并校正预算差额，不能二次释放名额或改正文/终态/Effective。
 - TX-D 删除：同锁序，提交 deleted_at；提交后通知执行器 abort。通知丢失时后续写回仍因 deleted_at 拒绝。取消是意图，不抢写第二个终态。
 - TX-E 恢复：持有新实例排他锁，对旧实例 active Run 分批套用 interrupted 收尾；终态无效更新返回0行，不重复释放。
-- TX-F 清理：先将待清理 Run 非正文用量汇入聚合并删除明细，转移与删除同事务；再清理幂等引用、context ID 关系、版本指针、parts/messages/turns/runs/conversation。失败回滚，下轮安全重试。删除后不保留正文摘要或可还原副本。
+- TX-F 清理：正文软删满30天时清除幂等引用、context ID、版本指针和正文关系，解除非正文计量对聊天记录的删除级联/强外键依赖；用量明细按90天独立保留，不能被正文清理提前删除。明细到期后汇总转移与明细删除同事务，汇总保留12个月；未结算仅留最小核算信息，不能影响有效预算。失败回滚重试，避免重复汇总。删除后不保留正文摘要或可还原副本。
 
 终态状态、正文、Effective、usage 更新的顺序由一个事务保证，不能只靠前端事件。Run 不允许从任意终态回 running。
 
@@ -62,3 +62,11 @@ PostgreSQL 的部分唯一索引能表达每会话最多一个 pending/running R
 Provider配置更新与受理共享配置修订保护；受理读取endpoint及解密凭据形成仅内存执行快照，提交后交执行器。运行记录只存非密钥配置修订，崩溃不恢复凭据，而按interrupted收尾；避免为了恢复复制密钥到每个Run。
 
 2026-11-27技术栈同步：后端改为Python/FastAPI，现有PostgreSQL关系、索引、锁序与事务边界不变。数据访问/迁移候选SQLAlchemy与Alembic尚待定稿；不生成或执行迁移。
+
+## Q01–Q08 数据约束补充
+
+- generation_runs 记录规范化结束原因，成功资格按Q01检查；不得把任意正常EOF判为completed。已有状态枚举和条件唯一索引不变。
+- TX-A 原子记录request_admissions、accepted_at、受理日/月、价格/模型参数及系统指令版本，设Viewed、activity_at、首条自动标题。重放不产生这些写入。TX-C成功提升Effective但不得覆盖用户后来保存的Viewed。
+- 系统指令受理快照可由不可变配置版本引用及执行器内存固定；崩溃不续跑。不得仅保存指向可变最新配置的引用，也不得把指令正文或凭证写入日志。具体配置载入机制待技术验证。
+- quota_reservations按受理月归属；未知费用不因周期结束释放。可靠用量只结算差额，修改上限不重置历史。usage source与cost来源须可区分，实际token不等于厂商实际收费金额。
+- usage_summaries及最小未结算信息独立于聊天生命周期，Run标识仅作为不重复计量键，不保留无必要会话关联。审计90天、明细90天、汇总12个月的时间基准和边界计算在清理技术设计中固定，并用AT-Q-015–016验证；不修改既有正文30天、日志7天规则。

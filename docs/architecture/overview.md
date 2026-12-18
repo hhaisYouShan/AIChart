@@ -1,6 +1,6 @@
 # 技术架构提案 v0.2
 
-依据 PRD v1.2。2026-11-27已确认Python + FastAPI、Vue；本设计尚待运行验证，不是已实现架构。仅本机、多用户、文本聊天，没有业务源码需要迁移。
+依据 PRD v1.3。2026-11-27已确认Python + FastAPI、Vue；本设计尚待运行验证，不是已实现架构。仅本机、多用户、文本聊天，没有业务源码需要迁移。
 
 ## 选型与取舍
 
@@ -61,7 +61,7 @@ flowchart LR
 
 ## 版本、上下文与前端
 
-每轮只有一条 user Message，多个 ReplyVersion 指向各自 assistant Message 和 Run；turn 上两个独立可空指针。首次成功或最后一轮新成功更新 Effective；failed/cancelled/interrupted 不替换。Viewed 的恢复取已保存选择，不隐式改变 Effective。首次生成后的默认展示与新版本出现后的自动展示行为列为 UI 决策 D03，未批准前不固化。
+每轮只有一条 user Message，多个 ReplyVersion 指向各自 assistant Message 和 Run；turn 上两个独立可空指针。首次成功或最后一轮新成功更新 Effective；failed/cancelled/interrupted 不替换。Viewed 的恢复取已保存选择，不隐式改变 Effective。Q04已确认：新Run受理时展示新版本，用户切走后完成不强制切回；账户级最后成功保存Viewed，其他标签页重新加载恢复，不要求实时同步。
 
 新用户轮次提交后，旧轮不得再重新生成；上下文从前序轮次 Effective 读取，目标轮自己的助手版本全部排除。有效 user 输入保留，旧历史可裁剪；没有 Effective 不拼 partial，也不丢弃对应 user。Context 在Run的context_refs中记录消息/版本 ID 与 token 估算依据，不复制完整 Prompt 到日志或长期快照；该字段随Run清理。
 
@@ -79,9 +79,9 @@ POST 受理返回 202；GET Run 状态和 GET events 独立。事件细节见 do
 
 ## 预算与数据清理
 
-建议每次云调用按估算输入+配置最大输出预占上界；平台预算跨用户共享，事务锁预算周期，结算释放差额。unknown 成本不当零，保留保守预占至该周期结束并标注来源。频率/日次数以首次受理新请求计数的口径为提案 D04，须确认；所有重放不重复计数。预算周期、币种、价格及真实模型由部署者确认，不猜测。
+Q02/Q03已确认：首次受理Run计频率，云Run另计每日额度；失败不退，重放不重复。平台单币种默认USD、配置时区自然月、按受理月份归属。按输入与最大输出及同币价格预留；无法保守估算或余额不足拒绝云请求。unknown费用保留原期占用至可靠结算，不因跨月释放。补充用量幂等校正，调整上限不清空消费或预留，已受理Run继续。
 
-清理任务启动后扫描过期记录并周期运行：软删满30天删除所有正文及关联版本、Run/幂等/context 引用，独立非正文聚合保留历史消费；审计无正文，建议90天保留需确认。日志7天。清理分批事务、记录失败、下轮重试。无自动备份服务，不声称删除外部备份。详细数据模型见 docs/architecture/database.md。
+Q08已确认：正文软删30天、普通日志7天、审计90天、每Run非正文用量明细90天、月汇总12个月。正文清理不得级联提前删除非正文用量，明细到期先汇总；未知费用仅留最小核算记录至结算。清理分批事务、失败重试，不引入自动备份。
 
 ## Python运行与生命周期约束
 
@@ -89,7 +89,7 @@ POST 受理返回 202；GET Run 状态和 GET events 独立。事件细节见 do
 
 ## LobeHub参考后的架构细化（2026-11-27）
 
-源码证据及采用/舍弃边界见 [LobeHub参考](lobehub-reference.md)，编号L01–L09均可定位当前checkout。此节把参考经验转为本项目方案，不改变FastAPI/Vue选择；[Q01–Q08](../prd/architecture-questions.md)中的产品建议未确认前，不冻结依赖它们的接口行为。
+源码证据及采用/舍弃边界见 [LobeHub参考](lobehub-reference.md)，编号L01–L09均可定位当前checkout。此节把参考经验转为本项目方案，不改变FastAPI/Vue选择；[Q01–Q08](../prd/architecture-questions.md)已由用户确认，按PRD v1.3实施；接口仍需schema与机制验证后冻结。
 
 ### 三层状态所有权
 
@@ -111,9 +111,9 @@ POST 受理返回 202；GET Run 状态和 GET events 独立。事件细节见 do
 | ModelProvider.stream | 模型配置快照、构建后上下文、执行器取消信号 | TextDelta / Usage / Finish / ProviderError；不写数据库、不处理用户权限 |
 | RunRepository | 同事务上下文、owner、instance fence | 原子更新及归属过滤；不跨事务等待网络 |
 | EventPublisher.subscribe/publish | 已认证principal、Run、事件/快照 | 校验订阅有效性和偏移；无受理/重新生成副作用 |
-| UsageService.reserve/settle | Run、预算周期、价格快照、来源标记 | 每Run一次逻辑汇总；成本未知不假装免费，策略待Q02/Q03确认 |
+| UsageService.reserve/settle | Run、预算周期、价格快照、来源标记 | 每Run一次逻辑汇总；成本未知不假装免费，按已确认Q02/Q03预占和结算 |
 
-Provider的Finish需保留上游结束原因，而不是把流EOF直接转换为completed。Q01确认前先记录规范化reason与可用正文，不擅自选定最终产品映射。取消尝试关闭实际上游连接，但不能承诺厂商不再计费。若使用SDK，其隐式重试必须明确关闭，以满足M09。
+Provider的Finish需保留上游结束原因，而不是把流EOF直接转换为completed。按Q01：正常有效正文/完整拒答completed；长度截断、过滤错误、空正文failed，不更新Effective；异常断流无完成确认不得判成功。取消尝试关闭实际上游连接，但不能承诺厂商不再计费。若使用SDK，其隐式重试必须明确关闭，以满足M09。
 
 ### 一次聊天的时序与失败位置
 
@@ -157,3 +157,5 @@ apps/server/src/modules按identity/conversations/messages/generation/context/mod
 第一阶段只实现一层文本输入/输出、一条服务端执行路径和一份每Run用量汇总。未来添加Provider通过端口扩展；未来上下文来源可接入ContextBuilder之前的明确入口；消息内容通过type扩展。当前不建设通用processor插件系统、AgentRuntime、持久消息总线或任务恢复编排。
 
 对照LobeHub不能推断本项目已经具备：跨进程恢复、强一致SSE撤销、端到端只计费一次。相关验证仍由T01/T02及后续业务测试承担。架构Gate保持HOLD，产品Gate保持PASS。
+
+Q05/Q06/Q07：受理时固定部署系统指令与管理员模型参数，用户仅选可用模型；默认失效要求显式重选，不自动替代。首条受理输入触发标题，新受理Run更新活动时间，重放/增量/完成/查看不更新。详见PRD业务章节及API、数据库补充。
